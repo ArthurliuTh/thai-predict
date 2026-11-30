@@ -1,0 +1,12 @@
+# Light and dark both defined, so the app follows each viewer's phone or computer setting.
+[theme.light]
+primaryColor = "#c4122f"
+
+[theme.dark]
+primaryColor = "#ff6474"
+
+[client]
+toolbarMode = "minimal"
+
+[browser]
+gatherUsageStats = false
