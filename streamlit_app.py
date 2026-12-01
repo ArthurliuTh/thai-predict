@@ -74,6 +74,18 @@ CSS = """
 .lt-dot{position:absolute;top:5px;width:14px;height:14px;margin-left:-7px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 2px var(--bg)}
 .lt-dot.sig{background:var(--red)}
 .nw{white-space:nowrap}
+.lt-combo{border:2px solid var(--ink);border-radius:14px;padding:16px 16px 14px;background:var(--bg);margin-bottom:8px}
+.lt-ctitle{font:700 24px/1.3 'IBM Plex Sans Thai',system-ui,sans-serif;margin:0}
+.lt-label{margin:14px 0 0;font-weight:600;font-size:14px;color:var(--mut)}
+.lt-chip.combo{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.lt-cfirst{display:flex;gap:6px;margin:8px 0 4px}
+.lt-cfirst b{display:grid;place-items:center;width:40px;height:44px;border-radius:8px;background:var(--ink);color:var(--bg);font:700 24px/1 'Chakra Petch',sans-serif}
+.lt-layers{margin:14px 0 0;padding-left:1.3em;display:grid;gap:6px;font-size:15px}
+.lt-layers li::marker{font-weight:700}
+.lt-crec{margin-top:14px!important;padding-top:10px;border-top:1px solid var(--rule)}
+.lt-cell{position:relative}
+.lt-cell.combo:after{content:"";position:absolute;top:2px;right:2px;width:6px;height:6px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 1.5px var(--bg)}
+.lt-sw.combo{width:9px;height:9px;border-radius:50%;background:var(--ink);margin:0 2px}
 """
 
 
@@ -199,28 +211,55 @@ def mast_html(draws: list[lc.Draw], ev: lc.Evaluation, now) -> str:
             f'({lc.pct(p.hits / p.trials)}) สุ่มได้ 10%</p></div></div>')
 
 
+def combo_html(ev: lc.Evaluation) -> str:
+    t, s, pc, P = ev.thaksa, ev.scores[lc.COMBO], ev.pos_combo, lc.PLANET
+    chips = "".join(f'<span class="lt-chip combo">{x}</span>' for x in ev.picks[lc.COMBO])
+    digits = "".join(f"<b>{d}</b>" for d, _ in ev.combo_first)
+    astro = (f"งวด {lc.th_short(ev.next_date)} ตรงกับวัน{P[t.day]} (ออกรางวัลตอนกลางวัน) ตามทักษา: "
+             f"ดาวประจำวัน {t.day} ({P[t.day]}) · เดช {t.det} ({P[t.det]}) · ศรี {t.sri} ({P[t.sri]}) · "
+             f"กาลกิณี {t.kali} ({P[t.kali]}) → เลขที่มี {t.sri} ได้ +2, มี {t.det} หรือ {t.day} ได้ +1, ตัดเลขที่มี {t.kali}")
+    return ('<div class="lt-combo"><p class="lt-ctitle" role="heading" aria-level="3">สูตรผสม 4 ศาสตร์</p>'
+            '<p class="lt-small">ฟิสิกส์ ความน่าจะเป็น แพทเทิร์น และโหราศาสตร์ไทย (ทักษา) รวมเป็นสูตรเดียว '
+            'แล้วให้คะแนนแบบเดียวกับทฤษฎีอื่น</p>'
+            f'<p class="lt-label">เลขท้าย 2 ตัว 10 ตัว</p><div class="lt-chips">{chips}</div>'
+            f'<p class="lt-label">รางวัลที่ 1</p><div class="lt-cfirst">{digits}</div>'
+            f'<p class="lt-small">แต่ละหลักใช้เลขที่ออกบ่อยสุดในหลักนั้น ยกเว้นเลขกาลกิณี {t.kali} (ใช้อันดับรองลงมาแทน)</p>'
+            '<ol class="lt-layers">'
+            '<li><b>ฟิสิกส์ + ความน่าจะเป็น:</b> ทุกเลขเริ่มที่ 1% เท่ากัน เพราะเครื่องคละลูกเต็มที่และข้อมูลไม่พบลูกไหนเอียง '
+            'ชั้นถัดไปจึงทำได้แค่จัดลำดับ ไม่ได้เพิ่มโอกาส</li>'
+            '<li><b>แพทเทิร์น:</b> ตัดเลขเบิ้ล (00, 11 … 99) เพราะ 90% ของงวดไม่ใช่เลขเบิ้ล</li>'
+            f'<li><b>โหราศาสตร์ไทย:</b> {astro}</li>'
+            '<li><b>สถิติ:</b> คะแนนเท่ากันให้เลขที่เคยออกบ่อยกว่ามาก่อน</li></ol>'
+            f'<p class="lt-small lt-crec">ย้อนหลังทายเลขท้าย 2 ตัวถูก {s.hits:,} จาก {s.trials:,} งวด ({lc.pct(s.hits / s.trials)}) '
+            f'และรางวัลที่ 1 ถูก {pc.hits:,} จาก {pc.trials:,} หลัก ({lc.pct(pc.hits / pc.trials)}) · การสุ่มได้ 10% ทั้งคู่ · '
+            'ชุดนี้มีโอกาสถูก 10% เท่ากับเลข 10 ตัวใดก็ได้ แอปจึงนับคะแนนต่อทุกงวดในแท็บ “ความแม่น”</p></div>')
+
+
 def board_html(ev: lc.Evaluation) -> str:
     P = ev.picks
     hot = {}
     for x in P[0] + P[1]:
         hot[x] = hot.get(x, 0) + 1
-    cold, ring = set(P[2]), {P[3][0], P[4][0], P[5][0]}
+    cold, ring, combo = set(P[2]), {P[3][0], P[4][0], P[5][0]}, set(P[lc.COMBO])
     cells = []
     for s in lc.NUMS:
         cls = ["lt-cell", {2: "h2", 1: "h1"}.get(hot.get(s, 0), ""), "cold" if s in cold else "",
-               "ring" if s in ring else ""]
+               "ring" if s in ring else "", "combo" if s in combo else ""]
         if s in ring and not hot.get(s) and s not in cold:
             cls.append("plain")
         cells.append(f'<span class="{" ".join(c for c in cls if c)}">{s}</span>')
     legend = ('<div class="lt-legend"><span><i class="lt-sw h2"></i>อยู่ในเลขร้อนทั้ง 2 แบบ</span>'
               '<span><i class="lt-sw h1"></i>เลขร้อนแบบเดียว</span><span><i class="lt-sw cold"></i>เลขที่หายนาน</span>'
-              '<span><i class="lt-sw ring"></i>เลขซ้ำ / เลขกลับ / ท้ายรางวัลที่ 1</span></div>')
+              '<span><i class="lt-sw ring"></i>เลขซ้ำ / เลขกลับ / ท้ายรางวัลที่ 1</span>'
+              '<span><i class="lt-sw combo"></i>สูตรผสม 4 ศาสตร์</span></div>')
     return f'<div class="lt-board" role="img" aria-label="แผงเลข 00 ถึง 99">{"".join(cells)}</div>{legend}'
 
 
 def theories_html(ev: lc.Evaluation) -> str:
     out = []
     for j, t in enumerate(lc.THEORIES):
+        if j == lc.COMBO:          # shown in its own card above the board
+            continue
         s = ev.scores[j]
         hint = f" · {ev.hints[j]}" if ev.hints[j] else ""
         chips = "".join(f'<span class="lt-chip {t.mark}">{x}</span>' for x in ev.picks[j])
@@ -242,6 +281,7 @@ def patterns_html(ev: lc.Evaluation, n_all: int, n_app: int) -> str:
 
 def predict_tab(draws, ev, rows, now, n_app) -> None:
     block(mast_html(draws, ev, now))
+    block(combo_html(ev))
     st.subheader("เลขท้าย 2 ตัว")
     st.caption("แต่ละทฤษฎีเลือกเลขให้ พร้อมสถิติว่าที่ผ่านมาทายถูกกี่งวด")
     block(board_html(ev))
@@ -449,7 +489,7 @@ def score_tab(rows: list[lc.ScoreRow], n_app: int) -> None:
             "ผลที่กรอกเพิ่มถูกนับต่อด้วยวิธีเดียวกัน\n"
             "- ถ้าเป็นการสุ่มล้วนๆ ทฤษฎีที่เลือก 10 ตัวถูก 10% ของงวด ทฤษฎีที่เลือก 1 ตัวถูก 1% รางวัลที่ 1 รายหลักถูก 10% ของหลัก\n"
             "- แถบเทา = ช่วงที่การสุ่มล้วนๆ ให้ผล 95% ของครั้ง\n"
-            "- “ดีกว่าสุ่ม” ต้องผ่านเกณฑ์ที่ปรับแบบ Holm เพราะทดสอบ 7 ทฤษฎีพร้อมกัน "
+            "- “ดีกว่าสุ่ม” ต้องผ่านเกณฑ์ที่ปรับแบบ Holm เพราะทดสอบ 9 สูตรพร้อมกัน "
             "ถ้าไม่ปรับ ทฤษฎีที่บังเอิญดวงดีจะดูเก่งเกินจริง\n"
             "- ไม่มี “เลขร้อนจากทุกรางวัล” เพราะต้องใช้ผลรางวัลที่ 2–5 ทุกงวด ซึ่งแอปนี้ไม่ได้ให้กรอก")
 

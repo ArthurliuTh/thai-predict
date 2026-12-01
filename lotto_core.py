@@ -39,7 +39,7 @@ class Theory:
     name: str
     desc: str
     k: int       # how many numbers it picks per draw
-    mark: str    # how the number board marks it: hot, cold or ring
+    mark: str    # how the number board marks it: hot, cold, ring or combo
 
 
 THEORIES = (
@@ -49,8 +49,11 @@ THEORIES = (
     Theory("repeat", "เลขซ้ำ", "เลขท้าย 2 ตัวของงวดก่อน", 1, "ring"),
     Theory("reverse", "เลขกลับ", "กลับหลักเลขท้าย 2 ตัวของงวดก่อน", 1, "ring"),
     Theory("prev_top2", "ท้ายรางวัลที่ 1", "2 ตัวท้ายของรางวัลที่ 1 งวดก่อน", 1, "ring"),
+    Theory("combo", "สูตรผสม 4 ศาสตร์", "ฟิสิกส์ ความน่าจะเป็น แพทเทิร์น และโหราศาสตร์ไทย", 10, "combo"),
 )
+COMBO = 6                                  # index of the combined formula in THEORIES
 FIRST_POS_NAME = "รางวัลที่ 1 รายหลัก"
+COMBO_FIRST_NAME = "รางวัลที่ 1 สูตรผสม"
 
 
 def _shape(s: str) -> str:
@@ -90,13 +93,39 @@ def th_short(d: str) -> str:
     return f"{x.day} {MON[x.month - 1]} {str(x.year + 543)[2:]}"
 
 
+# One-off moves announced by the lottery office; add a line when a draw is moved
+MOVED = {"2026-12-16": "2026-12-17"}       # royal cremation ceremony
+
+
 def next_draw(d: str) -> str:
     """Draws fall on the 1st and 16th; recent years move 1 Jan to the 2nd, 16 Jan to the 17th, 1 May to the 2nd."""
     x = parse(d)
     if x.day < 16:
-        return date(x.year, x.month, 17 if x.month == 1 else 16).isoformat()
-    y, m = (x.year + 1, 1) if x.month == 12 else (x.year, x.month + 1)
-    return date(y, m, 2 if m in (1, 5) else 1).isoformat()
+        out = date(x.year, x.month, 17 if x.month == 1 else 16).isoformat()
+    else:
+        y, m = (x.year + 1, 1) if x.month == 12 else (x.year, x.month + 1)
+        out = date(y, m, 2 if m in (1, 5) else 1).isoformat()
+    return MOVED.get(out, out)
+
+
+# ---------- Thai astrology ----------
+TAKSA = (1, 2, 3, 4, 7, 5, 8, 6)           # ทักษา wheel: อาทิตย์ จันทร์ อังคาร พุธ เสาร์ พฤหัสบดี ราหู ศุกร์
+PLANET = {1: "อาทิตย์", 2: "จันทร์", 3: "อังคาร", 4: "พุธ", 5: "พฤหัสบดี", 6: "ศุกร์", 7: "เสาร์", 8: "ราหู"}
+
+
+@dataclass(frozen=True)
+class Thaksa:
+    day: int     # the weekday's own planet (บริวาร); its name is also the weekday's name
+    det: int     # เดช
+    sri: int     # ศรี
+    kali: int    # กาลกิณี
+
+
+def thaksa(d: str) -> Thaksa:
+    """ทักษา of the draw's weekday; draws are in the afternoon, so daytime planets (Wednesday is 4)."""
+    day = (parse(d).weekday() + 1) % 7 + 1          # Sunday 1, Monday 2 … Saturday 7
+    s = TAKSA.index(day)
+    return Thaksa(day, TAKSA[(s + 2) % 8], TAKSA[(s + 3) % 8], TAKSA[(s + 7) % 8])
 
 
 def now_bkk() -> datetime:
@@ -162,10 +191,14 @@ class Score:
 class Evaluation:
     scores: list[Score]                    # one per theory in THEORIES
     pos: Score                             # first prize, scored digit by digit
+    pos_combo: Score                       # first prize by the combined formula, digit by digit
     per_draw: list                         # index -> (hit per theory, first-prize digits right) or None
     picks: list[list[str]]                 # next draw, one list per theory
     hints: list[str]
     first: list[tuple[str, int]]           # next draw: digit and how often it came up, per position
+    combo_first: list[tuple[str, int]]     # next draw by the combined formula
+    next_date: str
+    thaksa: Thaksa                         # of the next draw
     patterns: list[tuple[int, int]] = field(default_factory=list)   # (all draws, saved in app) per pattern
 
 
@@ -175,35 +208,50 @@ def _top10(counts: list[int], last: list[int], start: int) -> list[str]:
     return [NUMS[i] for i in order[:10]]
 
 
+def _combo10(cnt: list[int], last: list[int], th: Thaksa) -> list[str]:
+    """The combined formula. 1 physics + probability: every ending starts at the same 1%, so the layers
+    below only re-rank. 2 pattern: drop doubles. 3 astrology: +2 for the ศรี digit, +1 for เดช, +1 for the
+    day's planet, drop numbers holding the กาลกิณี digit. 4 statistics: ties go to the more frequent,
+    then the more recent, then the smaller number."""
+    sri, det, day, kali = str(th.sri), str(th.det), str(th.day), str(th.kali)
+    keep = [i for i in range(100) if NUMS[i][0] != NUMS[i][1] and kali not in NUMS[i]]
+    keep.sort(key=lambda i: (-(2 * (sri in NUMS[i]) + (det in NUMS[i]) + (day in NUMS[i])), -cnt[i], -last[i], i))
+    return [NUMS[i] for i in keep[:10]]
+
+
 def evaluate(draws: list[Draw], base: int) -> Evaluation:
     """Score every theory on every draw from WARMUP on; draws at index >= base were saved in the app."""
     n = len(draws)
     cnt, cnt48, last = [0] * 100, [0] * 100, [-1] * 100
     pos = [[0] * 10 for _ in range(6)]
-    scores, pscore, per = [Score() for _ in THEORIES], Score(), [None] * n
+    scores, pscore, cscore, per = [Score() for _ in THEORIES], Score(), Score(), [None] * n
 
-    def picks_at(t: int) -> list[list[str]]:
+    def picks_at(t: int, th: Thaksa) -> list[list[str]]:
         prev = draws[t - 1]
         overdue = [NUMS[i] for i in sorted(range(100), key=lambda i: (last[i], i))[:10]]
         return [_top10(cnt, last, 0), _top10(cnt48, last, max(0, t - 48)), overdue,
-                [prev.last2], [prev.last2[::-1]], [prev.first[-2:]]]
+                [prev.last2], [prev.last2[::-1]], [prev.first[-2:]], _combo10(cnt, last, th)]
 
-    def first_guess() -> list[tuple[str, int]]:
+    def first_guess(skip: int = -1) -> list[tuple[str, int]]:
         out = []
-        for c in pos:
-            best = max(range(10), key=lambda d: (c[d], -d))   # most frequent digit, ties go to the smaller one
+        for c in pos:   # most frequent digit, ties go to the smaller one; the combined formula skips กาลกิณี
+            best = max((d for d in range(10) if d != skip), key=lambda d: (c[d], -d))
             out.append((str(best), c[best]))
         return out
 
+    def right(guess: list[tuple[str, int]], first: str) -> int:
+        return sum(g == first[i] for i, (g, _) in enumerate(guess))
+
     for t, d in enumerate(draws):
         if t >= WARMUP:
-            in_app = t >= base
-            hit = tuple(d.last2 in p for p in picks_at(t))
+            in_app, th = t >= base, thaksa(d.date)
+            hit = tuple(d.last2 in p for p in picks_at(t, th))
             for s, h in zip(scores, hit):
                 s.add(int(h), 1, in_app)
-            right = sum(g == d.first[i] for i, (g, _) in enumerate(first_guess()))
-            pscore.add(right, 6, in_app)
-            per[t] = (hit, right)
+            ph = right(first_guess(), d.first)
+            pscore.add(ph, 6, in_app)
+            cscore.add(right(first_guess(th.kali), d.first), 6, in_app)
+            per[t] = (hit, ph)
         x = int(d.last2)
         cnt[x] += 1
         cnt48[x] += 1
@@ -213,14 +261,16 @@ def evaluate(draws: list[Draw], base: int) -> Evaluation:
         for i, c in enumerate(d.first):
             pos[i][int(c)] += 1
 
-    picks = picks_at(n)
+    nd = next_draw(draws[-1].date)
+    th = thaksa(nd)
+    picks = picks_at(n, th)
     od = int(picks[2][0])
     hints = [f"ออกบ่อยสุด {picks[0][0]} ({cnt[int(picks[0][0])]} ครั้ง)",
              f"ออกบ่อยสุด {picks[1][0]} ({cnt48[int(picks[1][0])]} ครั้งใน 48 งวด)",
              f"{picks[2][0]} ยังไม่เคยออก" if last[od] < 0 else f"{picks[2][0]} ไม่ออกมา {n - 1 - last[od]} งวดแล้ว",
-             "", "", ""]
+             "", "", "", ""]
     pats = [(sum(p.test(d) for d in draws), sum(p.test(d) for d in draws[base:])) for p in PATTERNS]
-    return Evaluation(scores, pscore, per, picks, hints, first_guess(), pats)
+    return Evaluation(scores, pscore, cscore, per, picks, hints, first_guess(), first_guess(th.kali), nd, th, pats)
 
 
 # ---------- chance ----------
@@ -283,6 +333,7 @@ def score_rows(ev: Evaluation) -> list[ScoreRow]:
     for t, s in zip(THEORIES, ev.scores):
         rows.append((t.name, "งวด", s, t.k / 100))
     rows.append((FIRST_POS_NAME, "หลัก", ev.pos, 0.1))
+    rows.append((COMBO_FIRST_NAME, "หลัก", ev.pos_combo, 0.1))
     out = []
     for name, unit, s, p in rows:
         lo, hi, pb = binom_stats(s.trials, p, s.hits)
@@ -317,9 +368,10 @@ def hit_summary(ev: Evaluation, draws: list[Draw], date_str: str) -> str:
 
 def copy_text(ev: Evaluation, next_date: str, headline: str) -> str:
     p = ev.picks
-    lines = [f"ทำนายงวด {th_short(next_date)} (สมุดทำนายเลข)"]
+    lines = [f"ทำนายงวด {th_short(next_date)} (สมุดทำนายเลข)",
+             f"{THEORIES[COMBO].name}: {' '.join(p[COMBO])} · รางวัลที่ 1: {''.join(d for d, _ in ev.combo_first)}"]
     lines += [f"{t.name}: {' '.join(p[j])}" for j, t in enumerate(THEORIES[:3])]
-    lines.append(" · ".join(f"{t.name}: {p[j + 3][0]}" for j, t in enumerate(THEORIES[3:])))
+    lines.append(" · ".join(f"{t.name}: {p[j + 3][0]}" for j, t in enumerate(THEORIES[3:6])))
     lines.append(f"รางวัลที่ 1 รายหลัก: {''.join(d for d, _ in ev.first)}")
     lines.append(f"ทุกเลขมีโอกาสเท่ากัน · {headline}")
     return "\n".join(lines)
